@@ -13,12 +13,12 @@
     roomCode: "",
     myId: "",
     myName: "",
-    hitPoints: 100,
-    missPoints: 25,
+    missPoints: 1,
     questions: [], // [{ sentence, answer }]
     wordPool: [],
     currentRound: 0,
     roundLocked: false,
+    roundWinners: [], // [{ id, name, points }]
     players: new Map(), // peerId -> { id, name, score, conn }
     hostConn: null, // student's connection to teacher
     bubbles: [], // { el, word, x, y, vx, vy, angle, vAngle }
@@ -88,8 +88,8 @@
     state.role = "teacher";
     state.questions = parsed;
     state.wordPool = Array.from(new Set(parsed.map((q) => q.answer)));
-    state.hitPoints = Math.max(10, parseInt($("input-hit-points").value, 10) || 100);
-    state.missPoints = Math.max(0, parseInt($("input-miss-points").value, 10) || 25);
+    const missVal = parseInt($("input-miss-points").value, 10);
+    state.missPoints = Number.isNaN(missVal) ? 1 : Math.max(0, missVal);
     state.roomCode = generateRoomCode();
     state.players.clear();
 
@@ -142,31 +142,50 @@
       broadcastLobby();
     } else if (msg.type === "CLAIM_WORD") {
       if (state.roundLocked || msg.round !== state.currentRound) return;
+      if (state.roundWinners.some((w) => w.id === conn.peer)) return;
+
       const q = state.questions[state.currentRound];
       const player = state.players.get(conn.peer);
       if (!q || !player) return;
 
       if (msg.word === q.answer) {
-        state.roundLocked = true;
-        player.score += state.hitPoints;
-        broadcast({
-          type: "ROUND_WON",
-          round: state.currentRound,
-          winnerName: player.name,
-          winnerId: player.id,
-          answer: q.answer,
-          points: state.hitPoints,
+        const ROUND_POINTS = [3, 2, 1];
+        const rank = state.roundWinners.length;
+        const points = ROUND_POINTS[rank] || 1;
+        player.score += points;
+        state.roundWinners.push({ id: player.id, name: player.name, points });
+
+        const targetWinners = Math.min(3, state.players.size);
+        const remaining = targetWinners - state.roundWinners.length;
+
+        conn.send({
+          type: "PLAYER_SCORED",
+          points,
+          remaining,
           scores: getScoreboard()
         });
 
-        setTimeout(() => {
-          state.currentRound += 1;
-          if (state.currentRound >= state.questions.length) {
-            endGame();
-          } else {
-            startRound();
-          }
-        }, 1200);
+        broadcast({ type: "SCORE_UPDATE", scores: getScoreboard() });
+
+        if (state.roundWinners.length >= targetWinners) {
+          state.roundLocked = true;
+          broadcast({
+            type: "ROUND_COMPLETE",
+            round: state.currentRound,
+            winners: state.roundWinners,
+            answer: q.answer,
+            scores: getScoreboard()
+          });
+
+          setTimeout(() => {
+            state.currentRound += 1;
+            if (state.currentRound >= state.questions.length) {
+              endGame();
+            } else {
+              startRound();
+            }
+          }, 2200);
+        }
       } else {
         player.score = Math.max(0, player.score - state.missPoints);
         broadcast({ type: "SCORE_UPDATE", scores: getScoreboard() });
@@ -236,6 +255,7 @@
 
   function startRound() {
     state.roundLocked = false;
+    state.roundWinners = [];
     const q = state.questions[state.currentRound];
     const words = pickFloatingWords(q.answer);
     broadcast({
@@ -322,11 +342,23 @@
       renderSentence(msg.sentence);
       updateHudScores(msg.scores);
       spawnBubbles(msg.words);
-    } else if (msg.type === "ROUND_WON") {
+    } else if (msg.type === "PLAYER_SCORED") {
       state.roundLocked = true;
       updateHudScores(msg.scores);
       const banner = $("round-banner");
-      banner.textContent = `🎯 ${msg.winnerName} got "${msg.answer}" (+${msg.points})`;
+      banner.textContent = msg.remaining > 0
+        ? `✅ You earned +${msg.points} pts! Waiting for ${msg.remaining} more...`
+        : `✅ You earned +${msg.points} pts!`;
+      banner.classList.remove("hidden");
+    } else if (msg.type === "ROUND_COMPLETE") {
+      state.roundLocked = true;
+      updateHudScores(msg.scores);
+      const medals = ["🥇", "🥈", "🥉"];
+      const summary = msg.winners
+        .map((w, i) => `${medals[i] || ""} ${w.name} (+${w.points})`)
+        .join("  •  ");
+      const banner = $("round-banner");
+      banner.textContent = `Answer: "${msg.answer}" — ${summary}`;
       banner.classList.remove("hidden");
     } else if (msg.type === "SCORE_UPDATE") {
       updateHudScores(msg.scores);
