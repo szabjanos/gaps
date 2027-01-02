@@ -1,9 +1,7 @@
 (() => {
   const PEER_PREFIX = "wordshooter-v1-";
   const FALLBACK_DISTRACTORS = [
-    "always", "never", "under", "above", "quickly", "bright",
-    "between", "before", "after", "could", "should", "would",
-    "through", "around", "because", "although", "unless", "while"
+    "while"
   ];
 
   // ================= STATE =================
