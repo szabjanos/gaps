@@ -441,7 +441,7 @@
       const y = Math.random() * Math.max(20, height - bh - 20) + 10;
 
       // Gentle floating & whirling velocity
-      const speed = 0.6 + Math.random() * 0.8;
+      const speed = (0.6 + Math.random() * 0.8) * 0.2;
       const dir = Math.random() * Math.PI * 2;
       const bubble = {
         el,
